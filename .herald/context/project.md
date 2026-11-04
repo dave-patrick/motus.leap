@@ -38,3 +38,5 @@ Software project in motus.leap. See existing project documentation for its purpo
 - Maintenance fixes invalidate the whole-library get_videos decorator cache as well as playlist caches. Bulk misplaced fixes move to the suggested destination, save before source removal, reuse existing target membership on retry, and invalidate caches after partial mutations. Queue polling must not infer scan completion from pre-existing findings.
 
 - misplaced_videos is the canonical list from a complete misplaced/cluster scan. Fresh full misplaced scans clear legacy move_from_x_to_y aliases; duplicate-only and scoped scans preserve other pending findings. Do not persist identical findings to both arrays: maintenance combines them.
+
+- Queued read-only scans/syncs have a 15-minute overall deadline. A timeout fails the job, discards the Google client before subsequent jobs, and keeps the consumer running. Do not impose this cancellation deadline on mutation jobs. Google discovery's OAuth transport already defaults to a 60-second socket timeout; that does not bound a complete scan.

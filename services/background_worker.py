@@ -27,6 +27,10 @@ except Exception:  # pragma: no cover
 
 log = logging.getLogger(__name__)
 
+# Socket timeouts do not bound the complete fetch (DNS, pagination, lock waits).
+READ_JOB_TIMEOUT_SECONDS = 15 * 60
+READ_JOB_ACTIONS = frozenset({"sync_playlists", "scan_duplicates", "scan_misplaced", "full_cluster_scan", "diagnose_failures"})
+
 
 def _best_thumbnail_local(thumbs: Optional[dict]) -> str:
     """Prefer the highest-resolution YouTube thumbnail available (no API cost).
@@ -544,7 +548,22 @@ class BackgroundWorker:
                 # continue to the next queued task.
                 self._current_task = asyncio.create_task(_run_handler())
                 try:
-                    await self._current_task
+                    if action in READ_JOB_ACTIONS:
+                        try:
+                            await asyncio.wait_for(self._current_task, timeout=READ_JOB_TIMEOUT_SECONDS)
+                        except TimeoutError as exc:
+                            if not self._current_task.cancelled():
+                                raise  # Preserve an error raised by the handler itself.
+                            # A cancelled to_thread await cannot stop its socket.
+                            # New jobs must not reuse that request's Google client.
+                            if self.youtube_service is not None:
+                                self.youtube_service._client = None
+                            raise TimeoutError(
+                                f"{action} timed out after {READ_JOB_TIMEOUT_SECONDS:g} seconds; "
+                                "the queue can continue. Retry the scan to resume cached progress."
+                            ) from exc
+                    else:
+                        await self._current_task
                 except asyncio.CancelledError:
                     await self._safe_broadcast({"type": "log", "message": f"[AGENT] Cancelled: {action}"})
                     await self._record_progress(state="cancelled", message=f"Cancelled {action}")
