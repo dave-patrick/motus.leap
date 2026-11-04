@@ -182,11 +182,11 @@ class TestMaintenanceActionEndpoint:
         fake_client.find_playlist_item_id.assert_called_once_with("PL1aaaaaaaaaaa", "abc123XYZ_9")
         fake_client.remove_video_from_playlist_item.assert_called_once_with("resolved_id")
 
-    # --- move deletes from source then inserts to target ------------------
+    # --- move saves the target before removing the source -----------------
 
     def test_move_deletes_then_inserts(self, monkeypatch):
         fake_client = Mock()
-        fake_client.find_playlist_item_id = Mock(return_value="src_item")
+        fake_client.find_playlist_item_id = Mock(side_effect=lambda pid, vid: "src_item" if pid == "PL_SRCaaaaaaaa" else None)
         fake_client.remove_video_from_playlist_item = Mock(return_value={})
         fake_client.add_video_to_playlist = Mock(return_value={"id": "new_item"})
         self._patch_youtube(monkeypatch, fake_client)
@@ -264,7 +264,7 @@ class TestMaintenanceActionEndpoint:
         # Only the non-primary copies deleted (playlists[1]); primary kept.
         assert fake_client.remove_video_from_playlist_item.call_count == 2
 
-    def test_fix_all_misplaced_deletes_each_item(self, monkeypatch, tmp_path):
+    def test_fix_all_misplaced_moves_each_item(self, monkeypatch, tmp_path):
         import app as app_module
         mfile = tmp_path / "maintenance.json"
         mfile.write_text(
@@ -276,7 +276,7 @@ class TestMaintenanceActionEndpoint:
         )
         monkeypatch.setenv("TUBE_MANAGER_DATA_DIR", str(tmp_path))
         fake_client = Mock()
-        fake_client.find_playlist_item_id = Mock(side_effect=["mi1", "mi2"])
+        fake_client.find_playlist_item_id = Mock(side_effect=["mi1", None, "mi2", None])
         fake_client.remove_video_from_playlist_item = Mock(return_value={})
         self._patch_youtube(monkeypatch, fake_client)
         r = self.client.post(
@@ -290,8 +290,9 @@ class TestMaintenanceActionEndpoint:
         assert body["processed"] == 2
         assert body["succeeded"] == 2
         assert fake_client.remove_video_from_playlist_item.call_count == 2
+        assert fake_client.add_video_to_playlist.call_count == 2
 
-    def test_fix_all_move_deletes_each_item(self, monkeypatch, tmp_path):
+    def test_fix_all_move_moves_each_item(self, monkeypatch, tmp_path):
         import app as app_module
         mfile = tmp_path / "maintenance.json"
         mfile.write_text(
@@ -303,7 +304,7 @@ class TestMaintenanceActionEndpoint:
         )
         monkeypatch.setenv("TUBE_MANAGER_DATA_DIR", str(tmp_path))
         fake_client = Mock()
-        fake_client.find_playlist_item_id = Mock(side_effect=["oi1", "oi2"])
+        fake_client.find_playlist_item_id = Mock(side_effect=["oi1", None, "oi2", None])
         fake_client.remove_video_from_playlist_item = Mock(return_value={})
         self._patch_youtube(monkeypatch, fake_client)
         r = self.client.post(
@@ -317,6 +318,7 @@ class TestMaintenanceActionEndpoint:
         assert body["processed"] == 2
         assert body["succeeded"] == 2
         assert fake_client.remove_video_from_playlist_item.call_count == 2
+        assert fake_client.add_video_to_playlist.call_count == 2
 
     def test_move_duplicate_to_new_playlist_removes_all_copies(self, monkeypatch, tmp_path):
         """Moving a duplicate to a new playlist (e.g. AI) inserts into target and removes all existing copies."""

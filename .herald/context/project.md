@@ -34,3 +34,5 @@ Software project in motus.leap. See existing project documentation for its purpo
 - The app publisher is Atomic 22 Industries. Keep publisher.json, package metadata and first-party app/site credits consistent; preserve existing licence and third-party attribution.
 
 - Public landing pages use dark app-specific compositions with real approved brand assets; shared Atomic 22 navigation links to the blue Notes directory. Publish only site/ via GitHub Pages. Never serve or publish private workspace data.
+
+- Maintenance fixes invalidate the whole-library get_videos decorator cache as well as playlist caches. Bulk misplaced fixes move to the suggested destination, save before source removal, reuse existing target membership on retry, and invalidate caches after partial mutations. Queue polling must not infer scan completion from pre-existing findings.

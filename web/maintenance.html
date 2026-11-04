@@ -318,11 +318,14 @@
         var playlistsMap = {};
         var activePlaylistFilter = 'all';
 
+        let lastScanState = '';
         async function refreshScanProgress() {
             try {
                 const response = await fetch('/api/jobs/current');
                 if (!response.ok) return;
                 const job = await response.json();
+                const prevState = lastScanState;
+                lastScanState = String(job.state || '');
                 const panel = document.getElementById('scan-progress-panel');
                 const action = String(job.action || '');
                 if (!panel || (!action.includes('scan') && action !== 'sync_playlists' && !['running','interrupted','failed','cancelled'].includes(job.state))) return;
@@ -337,6 +340,9 @@
                 failEl.classList.toggle('hidden', !failures.length);
                 failEl.textContent = failures.length ? `${failures.length} playlist(s) failed: ${failures.map(f => `${f.playlist_id}: ${f.reason}`).join(' · ')}` : '';
                 document.getElementById('scan-retry-btn').classList.toggle('hidden', !failures.length && !['interrupted','failed','cancelled'].includes(job.state));
+                if (prevState !== 'completed' && lastScanState === 'completed') {
+                    await loadMaintenance();
+                }
             } catch (_) { /* next poll will recover */ }
         }
 
@@ -1013,10 +1019,8 @@
                 const timer = setInterval(async () => {
                     tries++;
                     await loadMaintenance();
-                    const hasItems = (maintenanceData.duplicated_videos && maintenanceData.duplicated_videos.length > 0) ||
-                                     (maintenanceData.misplaced_videos && maintenanceData.misplaced_videos.length > 0) ||
-                                     (maintenanceData.move_from_x_to_y && maintenanceData.move_from_x_to_y.length > 0);
-                    if (tries >= 12 || hasItems) {
+                    // Existing findings do not mean either queued scan has finished.
+                    if (tries >= 12) {
                         clearInterval(timer);
                         if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fa-solid fa-magnifying-glass"></i> Rescan queue'; }
                     }

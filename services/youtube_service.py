@@ -159,6 +159,9 @@ def cache_result(key_prefix: str, ttl: Optional[timedelta] = None):
             pl_id = kwargs.get('playlist_id') or (args[0] if args else None)
             if pl_id and isinstance(pl_id, str):
                 instance._playlist_keys.setdefault(pl_id, set()).add(cache_key)
+            elif key_prefix == "playlist_videos":
+                # Whole-library video reads depend on every playlist mutation.
+                instance._playlist_keys.setdefault("", set()).add(cache_key)
                 
             return result
         return wrapper
@@ -334,6 +337,7 @@ class YouTubeService:
         # Invalidate memory cache entries matching this playlist
         async with self._cache._lock:
             keys_to_remove = set(self._playlist_keys.get(playlist_id, set()))
+            keys_to_remove.update(self._playlist_keys.pop("", set()))
             keys_to_remove.add(f"playlist_videos_{playlist_id}")
             for key in list(keys_to_remove):
                 await self._cache._evict(key)

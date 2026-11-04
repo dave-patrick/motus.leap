@@ -2647,6 +2647,8 @@ async def _maintenance_apply_one(
             else:
                 if not playlist_id:
                     return {"status": "error", "action": "move", "error": "missing source playlist_id"}
+                if playlist_id == target_playlist_id:
+                    return {"status": "error", "action": "move", "error": "Source and destination playlists must differ"}
                 # 1 delete (source) + 1 insert (target) = 2 ops (100 quota units).
                 item_id = await _maintenance_resolve_item_id(
                     yt_client, playlist_id, video_id, playlist_item_id
@@ -2654,12 +2656,24 @@ async def _maintenance_apply_one(
                 if not item_id:
                     return {"status": "error", "action": "move",
                             "error": f"playlistItem id not found for video {video_id} in playlist {playlist_id}"}
-                # Quota guard: a move is 2 mutations (delete + insert = 100 units).
-                if not _quota_ledger.ledger().can_spend(100):
-                    return _quota_ledger.ledger().deferred_result("move", 100, video_id)
-                yt_client.remove_video_from_playlist_item(item_id)
-                yt_client.add_video_to_playlist(target_playlist_id, video_id)
-                _quota_ledger.ledger().spend(100)
+                # A retry after a failed source deletion must reuse the saved copy.
+                target_item_id = yt_client.find_playlist_item_id(target_playlist_id, video_id)
+                quota_needed = 50 if target_item_id else 100
+                if not _quota_ledger.ledger().can_spend(quota_needed):
+                    return _quota_ledger.ledger().deferred_result("move", quota_needed, video_id)
+                try:
+                    if not target_item_id:
+                        yt_client.add_video_to_playlist(target_playlist_id, video_id)
+                        _quota_ledger.ledger().spend(50)
+                    yt_client.remove_video_from_playlist_item(item_id)
+                    _quota_ledger.ledger().spend(50)
+                finally:
+                    # Partial moves are real changes too, including failed deletes.
+                    for pid in (playlist_id, target_playlist_id):
+                        try:
+                            await youtube_service._cache_invalidate_playlist(pid)
+                        except Exception:
+                            log.warning("Could not invalidate playlist cache after move: %s", pid)
 
             # Automatic System Learning: record video content & title training memory
             learned_content = False
@@ -2981,10 +2995,11 @@ async def api_maintenance_action(payload: MaintenanceActionIn) -> dict[str, Any]
                     errors.append(err_str)
             continue
         # misplaced / move
-        sub_action = "remove"
+        sub_action = "move"
         processed += 1
         _src_pid = rec.get("current_playlist_id") or rec.get("source_playlist_id")
-        _resolved_item_id = (bulk_item_map.get(_src_pid) or {}).get(rec.get("video_id") or "")
+        _resolved_item_ids = (bulk_item_map.get(_src_pid) or {}).get(rec.get("video_id") or "", [])
+        _resolved_item_id = next((iid for iid in _resolved_item_ids if iid not in used_item_ids), None)
         try:
             res = await _maintenance_apply_one(
                 yt_client,
@@ -2997,6 +3012,8 @@ async def api_maintenance_action(payload: MaintenanceActionIn) -> dict[str, Any]
                 video_id=rec.get("video_id"),
             )
             if res.get("status") == "ok":
+                if _resolved_item_id:
+                    used_item_ids.add(_resolved_item_id)
                 succeeded += 1
             else:
                 err_msg = res.get("error", "unknown error")
