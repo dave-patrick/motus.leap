@@ -778,18 +778,6 @@ class BackgroundWorker:
                     "copies": g.get("copies", []),
                 })
                     
-            # Build move suggestions
-            move_suggestions = []
-            for mv in misplaced_videos:
-                move_suggestions.append({
-                    "video_id": mv["video_id"],
-                    "video_title": mv["video_title"],
-                    "source_playlist_id": mv["current_playlist_id"],
-                    "source_playlist_title": mv["current_playlist_title"],
-                    "target_playlist_id": mv["mapped_playlist_id"],
-                    "target_playlist_title": mv["mapped_playlist_title"]
-                })
-                
             maintenance_file = Path(os.getenv("TUBE_MANAGER_DATA_DIR", "/app/data")) / "maintenance.json"
             not_misplaced = []
             if maintenance_file.exists():
@@ -809,11 +797,11 @@ class BackgroundWorker:
             }
             if exc_set:
                 misplaced_videos = [v for v in misplaced_videos if (str(v.get("video_id")), str(v.get("current_playlist_id"))) not in exc_set]
-                move_suggestions = [m for m in move_suggestions if (str(m.get("video_id")), str(m.get("source_playlist_id"))) not in exc_set]
 
             # Save maintenance analysis
             maintenance_data = {
-                "move_from_x_to_y": move_suggestions,
+                # Legacy moves represented the same findings a second time.
+                "move_from_x_to_y": [],
                 "duplicated_videos": duplicated_videos,
                 "misplaced_videos": misplaced_videos,
                 "not_misplaced": not_misplaced,
@@ -1017,6 +1005,10 @@ class BackgroundWorker:
             existing["duplicated_videos"] = duplicated_videos
         if misplaced_videos is not None:
             existing["misplaced_videos"] = misplaced_videos
+            # A full misplaced scan supersedes all older category-move aliases.
+            # The queue combines these lists, so retaining aliases inflates counts
+            # and can resurrect suggestions that the new scan no longer found.
+            existing["move_from_x_to_y"] = []
         existing.setdefault("move_from_x_to_y", [])
         existing["info"] = (
             f"Live scan updated on {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}. "
