@@ -46,7 +46,7 @@ async def test_bulk_fix_moves_to_destination_with_scalar_item_id(tmp_path, monke
     service.get_client.return_value = client
     service._cache_invalidate_playlist = AsyncMock()
     service._cache.get = AsyncMock(return_value=None)
-    service.list_playlists = AsyncMock(return_value=[])
+    service.list_playlists = AsyncMock(return_value={"playlists": [{"id": "PL_target"}]})
     monkeypatch.setattr(app, "youtube_service", service)
     ledger = Mock()
     ledger.can_spend.return_value = True

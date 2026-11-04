@@ -220,10 +220,10 @@
                         <div class="queue-heading px-5 py-4 bg-[#14171f] border-b border-[#2a2f3a] flex justify-between items-center gap-3">
                             <div class="flex-1 min-w-0">
                                 <h3 class="text-sm font-bold text-white flex items-center gap-2">
-                                    <i class="fa-solid fa-arrows-split-up-and-left text-amber-400"></i> Misplaced Videos & Category Moves
+                                    <i class="fa-solid fa-arrows-split-up-and-left text-amber-400"></i> Videos to Sort
                                     <span id="misplaced-count-badge" class="ml-1 px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-400 text-xs font-bold border border-amber-400/30">0</span>
                                 </h3>
-                                <p class="text-[11px] text-gray-400 truncate">Videos in staging/inbox playlists matching AI rules & channel mappings</p>
+                                <p id="misplaced-readiness-summary" class="text-[11px] text-gray-400 truncate">Videos ready to move and videos needing a destination</p>
                             </div>
                             <div class="flex items-center gap-2 flex-shrink-0">
                                 <button onclick="executeLeaveAllInPlace()" id="btn-leave-all" class="bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-xs font-semibold py-1.5 px-3 rounded-lg shadow-sm transition-all flex items-center gap-1.5 cursor-pointer" title="Keep all current misplaced videos in their present playlists and dismiss move suggestions">
@@ -232,7 +232,7 @@
                                 <button onclick="resetExemptions()" id="btn-reset-exemptions" class="bg-[#2a2f3a] hover:bg-gray-700 text-gray-300 text-xs font-medium py-1.5 px-3 rounded-lg border border-[#374151] transition-all flex items-center gap-1.5 cursor-pointer" title="Reset all 'Keep Here' exemptions so previously hidden misplaced videos show up again">
                                     <i class="fa-solid fa-rotate-left text-[10px]"></i> Show kept videos again
                                 </button>
-                                <button onclick="applyMaintenance('misplaced')" class="bg-[#2f8fc9] hover:bg-[#2a7db8] text-white text-xs font-semibold py-1.5 px-3 rounded-lg shadow-sm transition-all flex items-center gap-1.5 cursor-pointer"><i class="fa-solid fa-check text-[10px]"></i> Fix All</button>
+                                <button id="btn-fix-all-misplaced" onclick="applyMaintenance('misplaced')" class="bg-[#2f8fc9] hover:bg-[#2a7db8] text-white text-xs font-semibold py-1.5 px-3 rounded-lg shadow-sm transition-all flex items-center gap-1.5 cursor-pointer"><i class="fa-solid fa-check text-[10px]"></i> Move ready videos</button>
                             </div>
                         </div>
 
@@ -564,6 +564,20 @@
             return isStagingDestination(pid, title);
         }
 
+        function updateMisplacedReadiness(items) {
+            const ready = items.filter(item => {
+                const target = item.mapped_playlist_id || item.target_playlist_id;
+                return target && Object.prototype.hasOwnProperty.call(playlistsMap, target);
+            }).length;
+            const summary = document.getElementById('misplaced-readiness-summary');
+            if (summary) summary.textContent = `${ready} ready to move · ${items.length - ready} need a destination`;
+            const button = document.getElementById('btn-fix-all-misplaced');
+            if (button) {
+                button.innerHTML = `<i class="fa-solid fa-check text-[10px]"></i> Move ready (${ready})`;
+                button.disabled = ready === 0;
+            }
+        }
+
         function renderFilteredMaintenance() {
             const resetBtn = document.getElementById('btn-reset-filter');
             const summaryBadge = document.getElementById('filter-summary-badge');
@@ -621,6 +635,7 @@
             }
 
             const mBadge = document.getElementById('misplaced-count-badge');
+            updateMisplacedReadiness(filteredMisplaced);
             if (mBadge) {
                 mBadge.textContent = activePlaylistFilter === 'all' 
                     ? misplacedCombined.length 
@@ -1286,7 +1301,7 @@
                     toast(data.error || 'Action failed', 'error');
                 } else if (data.status === 'partial') {
                     const errors = Array.isArray(data.errors) ? data.errors : [];
-                    const summary = `Fixed ${data.succeeded || 0} item(s); ${data.failed || 0} failed`;
+                    const summary = `Fixed ${data.succeeded || 0} item(s); ${data.failed || 0} failed` + (data.needs_destination ? `; ${data.needs_destination} need a destination` : '');
                     if (window.logConsole) {
                         window.logConsole(`[WARNING] ${summary}`);
                         errors.slice(0, 5).forEach(error => window.logConsole(`[ERROR] ${error}`));
@@ -1296,7 +1311,7 @@
                 } else if (body.action === 'fix_all') {
                     const _done = data.succeeded != null ? data.succeeded : (data.processed != null ? data.processed : 'all');
                     if (window.logConsole) window.logConsole(`[MAINTENANCE] Fixed ${_done} item(s)`);
-                    toast(`Fixed ${_done} item(s)` + (data.failed ? ` (${data.failed} failed)` : ''), 'success');
+                    toast(`Fixed ${_done} item(s)` + (data.needs_destination ? `; ${data.needs_destination} need a destination` : '') + (data.failed ? ` (${data.failed} failed)` : ''), data.needs_destination ? 'info' : 'success');
                     await loadMaintenance();
                 } else {
                     if (window.logConsole) window.logConsole(`[MAINTENANCE] Action '${body.action}' succeeded`);

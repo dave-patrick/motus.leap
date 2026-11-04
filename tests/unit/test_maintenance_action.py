@@ -71,6 +71,10 @@ class TestMaintenanceActionEndpoint:
         from services.youtube_service import YouTubeService
         fake_service = Mock(spec=YouTubeService)
         fake_service.get_client.return_value = fake_client
+        records = app_module._load_maintenance_data()
+        targets = {r.get("mapped_playlist_id") or r.get("target_playlist_id")
+                   for key in ("misplaced_videos", "move_from_x_to_y") for r in records.get(key, [])}
+        fake_service.list_playlists = AsyncMock(return_value={"playlists": [{"id": pid} for pid in targets if pid]})
         fake_service._cache = Mock()
         fake_service._cache.set = AsyncMock()
         monkeypatch.setattr(app_module, "youtube_service", fake_service)

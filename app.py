@@ -2444,6 +2444,7 @@ def _maintenance_items_by_type(maintenance: dict[str, Any], item_type: str) -> l
         recs = maintenance.get("misplaced_videos", []) if item_type == "misplaced" else maintenance.get("move_from_x_to_y", [])
         from services.playlist_protection import (
             is_staging_playlist,
+            is_sort_staging_playlist,
             is_playlist_opted_in,
             is_video_protected_in_current_playlist
         )
@@ -2475,7 +2476,10 @@ def _maintenance_items_by_type(maintenance: dict[str, Any], item_type: str) -> l
             if not _is_staging_dst(v)
             and _is_opted_in(v)
             and not _is_protected(v)
-            and (str(v.get("video_id") or v.get("id")), str(v.get("current_playlist_id") or v.get("source_playlist_id") or v.get("playlist_id"))) not in excluded
+            and (
+                is_sort_staging_playlist(v.get("current_playlist_id") or v.get("source_playlist_id"), v.get("current_playlist_title") or v.get("source_playlist_title"))
+                or (str(v.get("video_id") or v.get("id")), str(v.get("current_playlist_id") or v.get("source_playlist_id") or v.get("playlist_id"))) not in excluded
+            )
         ]
     return []
 
@@ -2890,6 +2894,19 @@ async def api_maintenance_action(payload: MaintenanceActionIn) -> dict[str, Any]
                 if target_pid in (cur_id, cur_title, tgt_id, tgt_title):
                     filtered.append(rec)
         records = filtered
+    needs_destination = 0
+    if item_type in ("misplaced", "move"):
+        try:
+            destination_data = await youtube_service.list_playlists()
+            destinations = destination_data.get("playlists") if isinstance(destination_data, dict) else destination_data
+            if not isinstance(destinations, list):
+                raise ValueError("Playlist list is unavailable")
+            available_destinations = {p.get("id") for p in destinations if p.get("id")}
+        except Exception:
+            return {"status": "error", "error": "Could not verify destination playlists. Refresh playlists before retrying."}
+        ready_records = [r for r in records if (r.get("mapped_playlist_id") or r.get("target_playlist_id")) in available_destinations]
+        needs_destination = len(records) - len(ready_records)
+        records = ready_records
     processed = 0
     succeeded = 0
     failed = 0
@@ -3048,6 +3065,7 @@ async def api_maintenance_action(payload: MaintenanceActionIn) -> dict[str, Any]
             "processed": processed,
             "succeeded": succeeded,
             "failed": failed,
+            "needs_destination": needs_destination,
             "error": f"YouTube API daily quota limit reached ({_quota_ledger.DAILY_CAP:,} units/day). Processed {succeeded} item(s) before limit. Google resets quota daily.",
             "errors": errors[:25],
         }
@@ -3057,6 +3075,7 @@ async def api_maintenance_action(payload: MaintenanceActionIn) -> dict[str, Any]
         "processed": processed,
         "succeeded": succeeded,
         "failed": failed,
+        "needs_destination": needs_destination,
         "errors": errors[:25],
     }
 
