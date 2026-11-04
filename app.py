@@ -2758,6 +2758,9 @@ async def _maintenance_apply_one(
                     "target": target_playlist_id, "learned": learned_content}
     except Exception as exc:
         err_str = str(exc)
+        if "playlistNotFound" in err_str:
+            return {"status": "error", "action": action, "video_id": video_id,
+                    "error": "YouTube cannot access a required playlist. Refresh playlists and choose an existing destination or update its channel mapping."}
         if "quotaExceeded" in err_str or "quota" in err_str.lower() or "403" in err_str:
             log.warning(f"[QUOTA] YouTube API daily quota exceeded during maintenance '{action}': {err_str}")
             return {"status": "error", "quota_exceeded": True, "action": action, "video_id": video_id,
@@ -2913,9 +2916,13 @@ async def api_maintenance_action(payload: MaintenanceActionIn) -> dict[str, Any]
         _mapping: dict[str, list[str]] = {}
         try:
             _pt = None
+            _seen_pages = set()
             while True:
                 _resp = yt_client.list_videos(_pid, _pt)
-                for _it in _resp.get("items", []):
+                _items = _resp.get("items", [])
+                if not _items:
+                    break
+                for _it in _items:
                     _snip = _it.get("snippet", {}) or {}
                     _rid = _snip.get("resourceId", {}) or {}
                     _vid = _rid.get("videoId")
@@ -2923,8 +2930,9 @@ async def api_maintenance_action(payload: MaintenanceActionIn) -> dict[str, Any]
                     if _vid and _item_id:
                         _mapping.setdefault(_vid, []).append(_item_id)
                 _pt = _resp.get("nextPageToken")
-                if not _pt:
+                if not _pt or _pt in _seen_pages:
                     break
+                _seen_pages.add(_pt)
         except Exception as _map_err:
             log.warning(f"Fix2 bulk resolve failed for playlist {_pid}: {_map_err}")
         bulk_item_map[_pid] = _mapping

@@ -594,6 +594,7 @@ class YouTubeClient:
         if not client:
             raise RuntimeError("OAuth client not available for find_playlist_item_id")
         page_token = None
+        seen_page_tokens = set()
         while True:
             resp = client.playlistItems().list(
                 part="snippet,contentDetails",
@@ -601,7 +602,10 @@ class YouTubeClient:
                 maxResults=50,
                 pageToken=page_token,
             ).execute()
-            for item in resp.get("items", []):
+            items = resp.get("items", [])
+            if not items:
+                break
+            for item in items:
                 snip = item.get("snippet", {}) or {}
                 rid = snip.get("resourceId", {}) or {}
                 if rid.get("videoId") == video_id:
@@ -609,4 +613,8 @@ class YouTubeClient:
             page_token = resp.get("nextPageToken")
             if not page_token:
                 break
+            if page_token in seen_page_tokens:
+                log.warning("Repeated continuation token looking up playlist item in %s", playlist_id)
+                break
+            seen_page_tokens.add(page_token)
         return None

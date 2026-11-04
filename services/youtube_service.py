@@ -167,6 +167,12 @@ def cache_result(key_prefix: str, ttl: Optional[timedelta] = None):
         return wrapper
     return decorator
 
+class PartialFetchError(RuntimeError):
+    def __init__(self, error, partial_items):
+        super().__init__(str(error))
+        self.partial_items = list(partial_items)
+
+
 class YouTubeService:
     """Service for YouTube API operations with aggressive caching for quota optimization."""
 
@@ -929,6 +935,7 @@ class YouTubeService:
         consecutive_errors = 0
         max_consecutive_errors = 3
         unbounded = max_items <= 0
+        seen_page_tokens = set()
 
         while unbounded or len(all_items) < max_items:
             try:
@@ -963,9 +970,13 @@ class YouTubeService:
                     )
                 err_msg = f"_fetch_all_paginated: HTTP {e.response.status_code} on API call: {e}. Stopping pagination."
                 log.warning(err_msg)
+                if all_items:
+                    raise PartialFetchError(e, all_items) from e
                 raise
             except Exception as e:
                 log.warning(f"_fetch_all_paginated: fetch_fn raised: {e}. Stopping pagination.")
+                if all_items:
+                    raise PartialFetchError(e, all_items) from e
                 raise
 
             # Reset error counter on successful fetch
@@ -980,6 +991,10 @@ class YouTubeService:
                 log.warning(f"_fetch_all_paginated: fetch_fn returned error: {resp['error']}. Stopping pagination.")
                 break
             items = resp.get("items", [])
+            if not items:
+                if resp.get("nextPageToken"):
+                    log.warning("_fetch_all_paginated: empty page with continuation; retaining fetched items and stopping")
+                break
             all_items.extend(items)
 
             # Yield control to event loop to prevent blocking on 512MB Render instances
@@ -989,6 +1004,10 @@ class YouTubeService:
             page_token = resp.get("nextPageToken")
             if not page_token:
                 break
+            if page_token in seen_page_tokens:
+                log.warning("_fetch_all_paginated: repeated continuation token; stopping pagination")
+                break
+            seen_page_tokens.add(page_token)
 
             # Early exit if approaching quota (only for bounded callers)
             if not unbounded and len(all_items) + max_results > max_items:
@@ -1194,6 +1213,7 @@ class YouTubeService:
             except ValueError:
                 concurrency = 3
             semaphore = asyncio.Semaphore(concurrency)
+            video_fetch_failures = []
             
             async def fetch_playlist_videos(playlist):
                 pl_id = playlist["id"]
@@ -1235,19 +1255,30 @@ class YouTubeService:
                             except (KeyError, ValueError, TypeError) as e:
                                 log.warning(f"Skipping malformed video in playlist {pl_id}: {e}")
                                 continue
+                        if len(playlist_videos) != current_count:
+                            video_fetch_failures.append({
+                                "playlist_id": pl_id, "playlist_title": playlist["title"],
+                                "reason": f"YouTube reported {current_count} items but returned {len(playlist_videos)} accessible videos",
+                            })
+                            if cached is not None and len(cached) > len(playlist_videos):
+                                video_fetch_failures[-1]["reason"] += "; retaining the larger previous cache"
+                                return cached
                         # PERSIST immediately — so a quota death after this
                         # playlist still leaves it on disk for the next run.
                         await self._save_to_disk(cache_key, playlist_videos)
                         return playlist_videos
-                    except ssl.SSLError as e:
-                        log.warning(f"SSL error fetching videos for playlist {pl_id}: {e}. Skipping playlist.")
-                        return []
-                    except ConnectionError as e:
-                        log.warning(f"Connection error fetching videos for playlist {pl_id}: {e}. Skipping playlist.")
-                        return []
                     except Exception as e:
-                        log.warning(f"Failed to fetch videos for playlist {pl_id}: {e}. Skipping playlist.")
-                        return []
+                        log.warning(f"Failed to fetch videos for playlist {pl_id}: {e}. Keeping available progress.")
+                        video_fetch_failures.append({"playlist_id": pl_id, "playlist_title": playlist["title"], "reason": str(e)})
+                        if cached is not None:
+                            return cached
+                        partial = []
+                        for row in getattr(e, "partial_items", []):
+                            try:
+                                partial.append(self._video_item_to_dict(row, pl_id, playlist["title"]))
+                            except (KeyError, ValueError, TypeError):
+                                continue
+                        return partial
             
             # Create tasks for playlists with concurrency control (max 5 parallel playlist fetches)
             sem = asyncio.Semaphore(5)
@@ -1289,6 +1320,9 @@ class YouTubeService:
                     videos.append(video)
             
             result["videos"] = videos
+            result["stats"]["expected_total_videos"] = total_videos
+            result["stats"]["total_videos"] = len(videos)
+            result["video_fetch_failures"] = video_fetch_failures
             result["stats"]["total_duration_seconds"] = total_duration
             result["stats"]["total_duration_formatted"] = self._format_duration(total_duration)
             

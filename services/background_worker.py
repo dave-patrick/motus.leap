@@ -968,6 +968,16 @@ class BackgroundWorker:
             total_subs = result.get("stats", {}).get("total_subscriptions", 0)
             sub_error = result.get("subscriptions_error")
             pl_error = result.get("playlists_error")
+            video_failures = result.get("video_fetch_failures") or []
+            if video_failures:
+                await self._record_progress(failures=video_failures)
+                await self._safe_broadcast({"type": "log", "message": (
+                    f"[SYNC] Partial sync: {total_videos} videos available across {total_playlists} playlists; "
+                    f"{len(video_failures)} playlist(s) could not be read completely."
+                )})
+                for failure in video_failures:
+                    await self._safe_broadcast({"type": "log", "message": f"[WARNING] {failure.get('playlist_title') or failure.get('playlist_id')}: {failure.get('reason')}"})
+                return
 
             if sub_error or pl_error:
                 if pl_error:

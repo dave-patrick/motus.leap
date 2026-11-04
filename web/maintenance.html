@@ -1284,6 +1284,15 @@
                 } else if (data.status === 'error') {
                     if (window.logConsole) window.logConsole(`[ERROR] ${data.error || 'Action failed'}`);
                     toast(data.error || 'Action failed', 'error');
+                } else if (data.status === 'partial') {
+                    const errors = Array.isArray(data.errors) ? data.errors : [];
+                    const summary = `Fixed ${data.succeeded || 0} item(s); ${data.failed || 0} failed`;
+                    if (window.logConsole) {
+                        window.logConsole(`[WARNING] ${summary}`);
+                        errors.slice(0, 5).forEach(error => window.logConsole(`[ERROR] ${error}`));
+                    }
+                    toast(summary + (errors.length ? `: ${errors[0]}` : ''), 'warning', 10000);
+                    await loadMaintenance();
                 } else if (body.action === 'fix_all') {
                     const _done = data.succeeded != null ? data.succeeded : (data.processed != null ? data.processed : 'all');
                     if (window.logConsole) window.logConsole(`[MAINTENANCE] Fixed ${_done} item(s)`);
